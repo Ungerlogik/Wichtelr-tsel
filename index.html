@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>Akte: Jingle Bells</title>
+<style>
+*{box-sizing:border-box;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+body{margin:0;background:#10213f;color:#1d2433;font:18px/1.35 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+button{font:inherit;border:0;border-radius:10px;padding:9px 16px;background:#e8b64c;color:#1d2433;font-weight:600;touch-action:manipulation;cursor:pointer}
+button.alt{background:#2c4169;color:#fff}
+header{display:flex;gap:8px;align-items:center;padding:8px 10px;color:#fff}
+#hint{background:#fbf6ea;color:#1d2433;border-radius:10px;padding:7px 12px;font-size:16px}
+#row{flex:1;display:flex;gap:8px;padding:0 8px 8px;min-height:0}
+#play{flex:1;position:relative;min-width:0;min-height:0;display:flex;align-items:center;justify-content:center}
+#box{position:relative}
+canvas{display:block;width:100%;height:100%;border-radius:14px;touch-action:none}
+aside{width:290px;background:#fbf6ea;border-radius:14px;padding:10px;overflow:auto}
+aside table{width:100%;border-collapse:collapse;font-size:15px}td,th{border-bottom:1px solid #d8ccb0;padding:5px 3px;text-align:left}
+@media (orientation:portrait){#row{flex-direction:column}aside{width:auto;max-height:42%}}
+#bar{position:absolute;left:8px;top:8px;display:flex;gap:8px}
+#bar button{box-shadow:0 4px 14px #0007;font-size:19px}
+#dlg{position:absolute;left:8px;right:8px;bottom:8px;background:#fbf6eaf5;border-radius:16px;padding:10px 16px;box-shadow:0 6px 24px #0008;max-height:70%;overflow:auto}
+#dlg p{margin:4px 0 8px;font-size:18px}
+#dlg.bubble{bottom:auto;top:12px;left:34%;right:12px;overflow:visible;border-radius:22px}
+#dlg.bubble:after{content:"";position:absolute;left:12px;top:60%;border:12px solid transparent;border-right:20px solid #fbf6ea;border-left:0;margin-left:-32px}
+#dlg.oben{bottom:auto;top:8px;left:29%;max-height:40%}
+#dlg.bubble{left:42%}
+aside h4{margin:12px 0 2px;font-size:15px;color:#2c4169}aside p{margin:0;font-size:15px}
+.hide{display:none!important}
+</style></head><body>
+<header><button id="bHelp">💡 Hilfe</button><div id="hint" class="hide"></div><span style="flex:1"></span><button id="bNotes" class="alt hide">🔍 Hinweise</button><button id="bList" class="alt hide">Mitarbeiterliste</button><button id="bNew" title="Neustart" aria-label="Neustart" class="alt">↺</button></header>
+<div id="row"><div id="play"><div id="box"><canvas id="cv" width="1500" height="960"></canvas><div id="bar"></div><div id="dlg" class="hide"></div></div></div>
+<aside id="list" class="hide"></aside><aside id="notes" class="hide"></aside></div>
+<script>
+"use strict";
+const W=[["Bimmel","rot","ja",4],["Flocke","rot","nein",6],["Funkel","rot","ja",18],["Glimmer","grün","nein",8],["Kringel","rot","nein",20],["Krümel","rot","ja",7],["Nuss","grün","ja",2],["Pfeffer","rot","ja",12],["Stups","grün","ja",9],["Tapsi","grün","nein",21],["Wuschel","rot","ja",10],["Zimt","grün","nein",15]];
+const RUD=["Flocke","Krümel","Nuss","Funkel","Stups","Kringel"],HOL=["Funkel","Zimt","Pfeffer","Flocke","Tapsi"];
+const KEY="sternschnuppe-v6",START={x:520,y:560};
+const fresh=()=>({intro:false,done:false,got:{},x:START.x,y:START.y,room:null});
+let S=fresh();try{S=Object.assign(fresh(),JSON.parse(localStorage.getItem(KEY))||{})}catch(e){}
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}};
+const $=s=>document.querySelector(s);
+const cv=$("#cv"),g=cv.getContext("2d");
+
+/* ---------- Bilder ---------- */
+const IMG={};
+function load(key,src,fallback){const i=new Image();IMG[key]=i;i.onerror=()=>{if(fallback){i.onerror=null;i.src=fallback}};i.src=src}
+["dorf","werkstatt","kueche","buero","stall","holle","speisesaal"].forEach(n=>load(n,"bilder/"+n+".jpeg","bilder/"+n+".jpg"));
+load("kiste","bilder/kiste.webp");
+["normal","fragend","gruesst","hinten"].forEach(n=>load(n,"bilder/santa_"+n+".webp"));
+/* Eigene Wichtelbilder: einfach als bilder/wichtel_<name>.png ablegen (ü = ue). Fehlt eines, erscheint ein Platzhalter. */
+W.forEach((w,i)=>load(w[0],"bilder/wichtel_"+w[0].toLowerCase().replace("ü","ue")+".png","bilder/wichtel_"+(i%2?"funkel":"bimmel")+".png"));
+const ok=i=>i&&i.complete&&i.naturalWidth>0;
+
+/* ---------- Dorf: Wege, Häuser, Wichtel (Koordinaten im Dorfbild 1344 x 756) ---------- */
+/* Laufmaske aus den orange markierten Wegen, Raster 4 px */
+const GW=336,GH=189,CELL=4;
+const GRID=(()=>{const b=atob("AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA+AAAAAAAAAAAAAAAAAAPgHAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/wAAAAAAAAAAAAAAAAB///gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf+AAAAAAAAAAAAAAAAD///gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/gAAAAAAAAAAAAAAAP///AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/4AAAAAAAAAAAAAAA///wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP+AAAAAAAAAAAAAAD//+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/AAAAAAAAAAAAAAP//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfgAAAAAAAAAAAAB///gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHgAAAAAAAAAAAAP///AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAHgAAAAAAAAAAAB///8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAPgAAAAAAAAAAAH///gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAfgAAAAAAAAAAAf//8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAAAAAAD///wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP+AAAAAAAAAAAf//+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf8AAAAAA////////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/4AAAAD////////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/gAAB//////////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/+AAB//////////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/AAAAAAf/4AD///////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH/wAAAAA//w////////////+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH/8AAAAD///////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD//AAAAf/////////////x/gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf/4AAA////////////AAB/gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB//4AH////////4AAAAAB/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP//gf//////+AAAAAAAB/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD///////wAAeAAAAAAAB/4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf/////4AAAMAAAAAAAB/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB////4AAAADAAAAAAAB/+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP///gAAAADAAAAAAAA//gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH///AAAAAAAAAAAAAA//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH///AAAAAAAAAAAAAAf/+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH//+AAAAAAAAAAAAAAf//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP//8AAAAAAAAAAAAAAP//gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf//8AAAAAAAAAAAAAAH//gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf//8AAAAAAAAAAAAAAA//gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA///8AAAAAAAAAAAAAAAH/gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA///8AAAAAAAAAAAAAAAD/gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB///8AAAAAAAAAAAAAAAD/gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB///+AAAAAAAAAAAAAAAH/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB///+AAAAAAPYAAAAAAAf+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA////AAAAAAf8AAAAAAA/8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA////AAAAAB/8AAAAAAB/4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA////gAAAAH/8AAAAAAD/gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf///wAAAA//8AAAAAAP/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP///wAAAH//+AAAAAB/+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH///8AAA////wAAAA//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD///+AAf/////AAAD//wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB////gB//////+AAP//AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf///5n///////////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP///////v////////gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD//////8A///////+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB//////wAH//////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//////gAA//////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/////gAAB////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH/////gAAAH///AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////4AAAAB/wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf////+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA////+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/////gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf////+AAAAAAAAAHwAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/////AAAAAAAAAH/AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/////AAAAAAAAAP/4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH/////gAAAAAAAB//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH/////wAAAAAAAH//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH/////4AAAAAAAf//4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH/////4AAAAAAH///gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/////8AAAAAD///+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//////8AAAAD////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf//////+AAAAf////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf////////wAAf////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP////////////////+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH////////////////////gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//////////////////////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/////////////////////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA//////////////////////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB/////////////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH////////////////////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH///////////////////gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH//////////////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH///////wAB////////gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB////////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD///////+AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH///////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf///////8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA////////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD////////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH////////4AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////////wAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD/////////gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAH/////////gAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAP/////////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAf/////////AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA/////////+AAAAAAAAAAAAAAAAAAAAAAAAAA"),a=new Uint8Array(GW*GH);for(let i=0;i<a.length;i++)a[i]=b.charCodeAt(i>>3)>>(7-(i&7))&1;return a})();
+/* Türen: dort, wo die Wege an den Häusern enden */
+const P={werkstatt:[672,500],kueche:[340,400],buero:[540,326],stall:[1048,327],holle:[310,690],speisesaal:[986,629]};
+/* Vordergrund zum Verdecken: [Fußlinie, Umriss]. Wer weiter oben steht als die Fußlinie, steht dahinter. */
+const OCC=[
+ [478,"588,390 665,302 745,295 748,286 772,286 772,308 785,295 858,372 858,385 894,402 890,410 882,415 881,471 872,480 828,480 815,500 790,510 760,512 742,505 735,500 688,494 650,490 635,482 602,488 575,482 575,465 588,446 611,445 612,400 589,400"],
+ [703,"803,537 813,537 813,553 831,553 831,567 847,582 834,590 813,592 813,595 840,602 828,610 813,612 840,621 840,634 813,633 839,644 839,656 813,654 813,705 803,705 803,650 768,642 768,632 803,628 803,622 767,620 767,609 803,606 803,592 775,590 775,578 803,575 803,567 770,565 770,558 780,551 803,553"],
+ [650,"202,435 243,435 243,463 273,447 347,457 383,497 438,550 435,567 420,567 410,560 410,653 300,687 247,693 150,663 150,580 123,560 120,547 202,463"],
+ [610,"878,517 970,427 1020,407 1100,397 1140,437 1150,420 1180,420 1181,443 1240,450 1277,530 1267,537 1251,533 1251,617 1173,653 1133,650 1067,637 973,630 907,607 907,523 883,525"],
+ [648,"532,590 540,590 540,600 552,595 564,618 564,636 552,637 551,618 540,612 539,649 532,649"],
+ [469,"378,428 384,428 392,432 398,445 397,457 387,457 384,440 383,470 378,470"],
+ [402,"447,370 453,370 462,380 462,395 453,395 453,385 452,403 447,403"],
+ [500,"540,488 546,470 553,470 555,485 555,501 546,501 546,492"],
+ [464,"545,363 560,385 572,420 577,456 560,466 525,466 513,447 520,420 535,385"],
+ [600,"436,548 468,556 468,542 477,542 477,558 524,570 524,564 532,564 532,608 524,608 524,595 477,578 477,583 468,583 468,574 436,565"],
+ [604,"887,558 900,590 900,605 868,605 868,590"],
+ [552,"659,511 668,508 681,505 682,553 676,553 676,516 673,517 672,538 661,538"],
+ [446,"918,378 932,405 942,440 925,448 900,446 895,436 905,405"]
+].map(([base,t])=>({base,p:t.split(" ").map(q=>q.split(",").map(Number))}));
+function inside(x,y,p){let c=false;for(let i=0,j=p.length-1;i<p.length;j=i++){const [ax,ay]=p[i],[bx,by]=p[j];if((ay>y)!==(by>y)&&x<(bx-ax)*(y-ay)/(by-ay)+ax)c=!c}return c}
+const HOUSES={
+ werkstatt:{name:"Werkstatt",door:"werkstatt",hit:[590,300,890,495],santa:[150,"fragend"]},
+ kueche:{name:"Küche",door:"kueche",hit:[110,225,405,400],santa:[860,"gruesst"],npc:"koch"},
+ buero:{name:"Büro",door:"buero",hit:[445,215,575,328],santa:[140,"gruesst"],npc:"ober"},
+ stall:{name:"Stall",door:"stall",hit:[950,175,1240,338],santa:[865,"gruesst"],npc:"rudi"},
+ holle:{name:"Haus von Frau Holle",door:"holle",hit:[120,440,440,665],santa:[860,"gruesst"],npc:"holle"},
+ speisesaal:{name:"Speisesaal",door:"speisesaal",hit:[880,400,1275,640],santa:[135,"fragend"]}
+};
+const OUT={Bimmel:[456,430],Flocke:[562,374],Funkel:[372,690],"Krümel":[622,550],Nuss:[752,662],Stups:[748,532],Wuschel:[948,352],Zimt:[592,724]};
+const INSIDE=["Glimmer","Kringel","Pfeffer","Tapsi"];
+const clues=()=>["kiste","koch","rudi","holle"].every(k=>S.got[k]);
+const size=y=>Math.max(42,36+(y-290)*.2);           /* Perspektive: oben kleiner */
+
+/* ---------- Wegenetz ---------- */
+const walk=(x,y)=>x>=0&&y>=0&&x<GW*CELL&&y<GH*CELL&&GRID[(y/CELL|0)*GW+(x/CELL|0)]===1;
+const WAYS=[];GRID.forEach((v,i)=>{if(v)WAYS.push(i)});
+const mid=i=>[(i%GW+.5)*CELL,((i/GW|0)+.5)*CELL];
+function nearestCell(x,y){let best=0,bd=1e12;for(const i of WAYS){const [a,b]=mid(i),d=(a-x)**2+(b-y)**2;if(d<bd){bd=d;best=i}}return best}
+const cellOf=(x,y)=>walk(x,y)?(y/CELL|0)*GW+(x/CELL|0):nearestCell(x,y);
+function free(a,b){const n=Math.ceil(Math.hypot(b[0]-a[0],b[1]-a[1])/2);for(let k=1;k<n;k++)if(!walk(a[0]+(b[0]-a[0])*k/n,a[1]+(b[1]-a[1])*k/n))return false;return true}
+function route(tx,ty){ /* A* auf dem Raster, danach geglättet */
+  const from=cellOf(S.x,S.y),to=cellOf(tx,ty),G=new Map([[from,0]]),prev=new Map(),done=new Set(),heap=[[0,from]];
+  const push=e=>{heap.push(e);let i=heap.length-1;while(i){const u=(i-1)>>1;if(heap[u][0]<=e[0])break;heap[i]=heap[u];i=u}heap[i]=e};
+  const pop=()=>{const top=heap[0],e=heap.pop();if(heap.length){let i=0;for(;;){let c=2*i+1;if(c>=heap.length)break;if(c+1<heap.length&&heap[c+1][0]<heap[c][0])c++;if(heap[c][0]>=e[0])break;heap[i]=heap[c];i=c}heap[i]=e}return top};
+  const tc=to%GW,tr=to/GW|0;
+  while(heap.length){
+    const u=pop()[1];if(u===to)break;if(done.has(u))continue;done.add(u);
+    const c=u%GW,r=u/GW|0;
+    for(let dr=-1;dr<=1;dr++)for(let dc=-1;dc<=1;dc++){
+      if(!dr&&!dc)continue;const x=c+dc,y=r+dr,v=y*GW+x;if(x<0||y<0||x>=GW||y>=GH||!GRID[v])continue;
+      const d=G.get(u)+(dr&&dc?1.414:1);if(!G.has(v)||d<G.get(v)){G.set(v,d);prev.set(v,u);push([d+Math.hypot(x-tc,y-tr),v])}
+    }
+  }
+  const raw=[];for(let k=to;k!==undefined&&k!==from;k=prev.get(k))raw.unshift(mid(k));
+  const path=[];let at=[S.x,S.y],i=0;
+  while(i<raw.length){let j=raw.length-1;while(j>i&&!free(at,raw[j]))j--;path.push(at=raw[j]);i=j+1}
+  return path;
+}
+function step2(dx,dy,step){ /* Tastatur: an Rändern entlanggleiten */
+  for(let rest=step;rest>0;rest-=2){
+    const s=Math.min(2,rest),w=Math.atan2(dy,dx);
+    for(const o of [0,.5,-.5,1,-1,1.4,-1.4]){const x=S.x+Math.cos(w+o)*s,y=S.y+Math.sin(w+o)*s;if(walk(x,y)){S.x=x;S.y=y;break}}
+  }
+}
+
+/* ---------- Zeichnen ---------- */
+const VW=1000,VH=640,Z=1.55;
+function sprite(img,x,feet,h){if(!ok(img))return;const w=h*img.naturalWidth/img.naturalHeight;g.drawImage(img,x-w/2,feet-h,w,h)}
+function label(t,x,y,px,bg="#10213fd9",col="#fff"){g.font=`700 ${px}px sans-serif`;const w=g.measureText(t).width+px;g.fillStyle=bg;g.beginPath();if(g.roundRect)g.roundRect(x-w/2,y-px*1.25,w,px*1.6,px*.6);else g.rect(x-w/2,y-px*1.25,w,px*1.6);g.fill();g.fillStyle=col;g.textAlign="center";g.fillText(t,x,y)}
+function cover(img){if(!ok(img))return;const k=Math.max(VW/img.naturalWidth,VH/img.naturalHeight),w=img.naturalWidth*k,h=img.naturalHeight*k;g.drawImage(img,(VW-w)/2,(VH-h)/2,w,h)}
+const cam=()=>({x:Math.max(0,Math.min(1344-VW/Z,S.x-VW/Z/2)),y:Math.max(0,Math.min(756-VH/Z,S.y-size(S.y)/2-VH/Z/2))});
+/* ---------- Laufanimation ---------- */
+let gehen=false,takt=0,zurueck=false;
+function santa(alpha=1){
+  const h=size(S.y),sprung=gehen?Math.abs(Math.sin(takt)):0,neig=gehen?Math.sin(takt)*.05:0;
+  g.save();g.globalAlpha=alpha;
+  g.fillStyle="#1b284055";g.beginPath();g.ellipse(S.x,S.y+3,h*.19*(1-sprung*.25),h*.05*(1-sprung*.25),0,0,7);g.fill(); /* Schatten bleibt am Boden */
+  g.translate(S.x,S.y+4-sprung*h*.09);g.rotate(neig);
+  sprite(zurueck&&ok(IMG.hinten)?IMG.hinten:IMG.normal,0,0,h);
+  g.restore();
+}
+/* bewegt sich die Figur? und in welche Richtung? */
+function schritt(dx,dy,dt){
+  gehen=Math.hypot(dx,dy)>.05;
+  if(!gehen){takt=0;zurueck=false;return}
+  takt+=dt*14;
+  if(keys.size)zurueck=dy<0&&(keys.has("w")||keys.has("arrowup"));
+  else if(dy<-.6*Math.abs(dx))zurueck=true;else if(dy>-.3*Math.abs(dx))zurueck=false;
+}
+const CRATE={x:640,y:500};
+const SPOTS=[410,575,740,905];
+const NAH=940,GUERTEL=.52;                 /* Höhe in den Häusern, sichtbarer Anteil */
+const halb=(img,x)=>sprite(img,x,VH+NAH*(1-GUERTEL),NAH);
+function draw(){
+  g.setTransform(1.5,0,0,1.5,0,0);g.fillStyle="#10213f";g.fillRect(0,0,VW,VH);
+  if(!S.intro){cover(IMG.werkstatt);halb(IMG.fragend,150);return}
+  if(S.room){
+    const h=HOUSES[S.room];cover(IMG[S.room]);
+    if(S.room==="werkstatt"){const {x,y}=CRATE;g.fillStyle="#0006";g.beginPath();g.ellipse(x,y+118,165,22,0,0,7);g.fill();sprite(IMG.kiste,x,y+130,285);label("Geschenkekiste",x,y-162,19)}
+    if(S.room==="speisesaal")INSIDE.forEach((n,i)=>{sprite(IMG[n],SPOTS[i],716,380);label(n,SPOTS[i],322,22)});
+    if(S.room==="speisesaal")sprite(IMG[h.santa[1]],150,878,680);else halb(IMG[h.santa[1]],h.santa[0]);
+    return;
+  }
+  const c=cam();g.save();g.scale(Z,Z);g.translate(-c.x,-c.y);
+  if(ok(IMG.dorf))g.drawImage(IMG.dorf,0,0,1344,756);
+  label("Büro",511,268,11,"#8a5a2e");
+  const items=Object.entries(OUT).map(([n,[x,y]])=>({y,f:()=>{const h=size(y)*.72;sprite(IMG[n],x,y,h);label(n,x,y-h-3,9)}}));
+  items.push({y:S.y,f:()=>santa()});
+  OCC.forEach(o=>items.push({y:o.base,f:()=>{if(!ok(IMG.dorf))return;g.save();g.beginPath();o.p.forEach(([x,y],i)=>i?g.lineTo(x,y):g.moveTo(x,y));g.closePath();g.clip();g.drawImage(IMG.dorf,0,0,1344,756);g.restore()}}));
+  items.sort((a,b)=>a.y-b.y).forEach(o=>o.f());
+  const body=[S.x,S.y-size(S.y)*.55]; /* verdeckt: Weihnachtsmann schimmert durch */
+  if(OCC.some(o=>o.base>S.y&&inside(...body,o.p)))santa(.4);
+  Object.values(HOUSES).forEach(h=>{if(h.npc&&!S.got[h.npc]){const [x0,y0,x1]=h.hit,x=(x0+x1)/2;label("!",x,y0+14,15,"#e8b64c","#1d2433")}});
+  g.restore();
+  const k=.13,ox=VW-1344*k-10,oy=10;
+  if(ok(IMG.dorf)){g.drawImage(IMG.dorf,ox,oy,1344*k,756*k);g.strokeStyle="#fff";g.lineWidth=2;g.strokeRect(ox,oy,1344*k,756*k)}
+  g.fillStyle="#e02b2b";g.beginPath();g.arc(ox+S.x*k,oy+(S.y-15)*k,6,0,7);g.fill();g.strokeStyle="#fff";g.stroke();
+}
+
+/* ---------- Bewegen ---------- */
+const keys=new Set();let path=[],onArrive=null,open=false,near=null,last=0,barState="";
+const DIR={w:[0,-1],a:[-1,0],s:[0,1],d:[1,0],arrowup:[0,-1],arrowleft:[-1,0],arrowdown:[0,1],arrowright:[1,0]};
+addEventListener("keydown",e=>{const k=e.key.toLowerCase();if(DIR[k]){e.preventDefault();keys.add(k);path=[];onArrive=null}if((k==="e"||k==="enter"||k===" ")&&!e.repeat&&!open&&!S.room&&near){e.preventDefault();near.act()}});
+addEventListener("keyup",e=>keys.delete(e.key.toLowerCase()));addEventListener("blur",()=>keys.clear());
+cv.addEventListener("pointerdown",e=>{
+  if(open||!S.intro)return;const r=cv.getBoundingClientRect(),vx=(e.clientX-r.left)/r.width*VW,vy=(e.clientY-r.top)/r.height*VH;
+  if(S.room){
+    if(S.room==="werkstatt"&&Math.abs(vx-CRATE.x)<160&&Math.abs(vy-CRATE.y)<145)crate();
+    if(S.room==="speisesaal"){const i=SPOTS.findIndex(x=>Math.abs(vx-x)<82&&vy>295);if(i>=0)elfTalk(INSIDE[i])}
+    return;
+  }
+  const c=cam(),x=vx/Z+c.x,y=vy/Z+c.y;
+  const elf=Object.entries(OUT).find(([,[ex,ey]])=>Math.abs(x-ex)<size(ey)*.3&&y>ey-size(ey)*.9&&y<ey+8);
+  if(elf){path=route(...elf[1]);onArrive=()=>elfTalk(elf[0]);return}
+  const house=Object.entries(HOUSES).find(([,h])=>x>=h.hit[0]&&x<=h.hit[2]&&y>=h.hit[1]&&y<=h.hit[3]);
+  if(house){path=route(...P[house[1].door]);onArrive=()=>enter(house[0]);return}
+  path=route(x,y);onArrive=null;
+});
+function loop(t){
+  const dt=Math.min(.05,(t-last)/1000||0);last=t;
+  const vor=[S.x,S.y];
+  if(!open&&S.intro&&!S.room){
+    let dx=0,dy=0;keys.forEach(k=>{dx+=DIR[k][0];dy+=DIR[k][1]});
+    let step=size(S.y)*3.4*dt;
+    if(dx||dy)step2(dx,dy,step);
+    else if(path.length){
+      while(path.length&&step>0){const [tx,ty]=path[0],d=Math.hypot(tx-S.x,ty-S.y);if(d<=step){S.x=tx;S.y=ty;step-=d;path.shift()}else{S.x+=(tx-S.x)/d*step;S.y+=(ty-S.y)/d*step;step=0}}
+      if(!path.length){save();const f=onArrive;onArrive=null;if(f)f()}
+    }
+  }
+  schritt(S.x-vor[0],S.y-vor[1],dt);
+  bar();draw();requestAnimationFrame(loop);
+}
+/* Knöpfe oben links: hineingehen, ansprechen, hinausgehen */
+function bar(){
+  let list=[];near=null;
+  if(S.intro&&!open){
+    if(S.room){
+      list.push(["🚪 Hinausgehen",leave,"alt"]);
+      if(S.room==="werkstatt")list.push(["🔍 Kiste untersuchen",crate]);
+      else if(HOUSES[S.room].npc)list.push(["💬 Ansprechen",()=>speak(HOUSES[S.room].npc)]);
+    }else{
+      Object.entries(HOUSES).forEach(([id,h])=>{const [x,y]=P[h.door];if(Math.hypot(S.x-x,S.y-y)<size(y)*.6)near={label:`🚪 ${h.name} betreten`,act:()=>enter(id)}});
+      Object.entries(OUT).forEach(([n,[x,y]])=>{if(Math.hypot(S.x-x,S.y-y)<size(y)*.65)near={label:`❗ ${n} konfrontieren`,act:()=>elfTalk(n)}});
+      if(near)list.push([near.label,near.act]);
+    }
+  }
+  const state=list.map(l=>l[0]).join("|");if(state===barState)return;barState=state;
+  const b=$("#bar");b.innerHTML="";list.forEach(([t,f,c])=>{const e=document.createElement("button");e.textContent=t;e.onclick=f;if(c)e.className=c;b.append(e)});
+}
+function enter(id){S.room=id;path=[];keys.clear();save();const n=HOUSES[id].npc;if(n&&!S.got[n])speak(n)}
+function leave(){S.room=null;path=[];save()}
+
+/* ---------- Gespräche ---------- */
+function box(cls){open=true;path=[];onArrive=null;keys.clear();const d=$("#dlg");d.className=cls||(S.room==="speisesaal"?"oben":"");return d}
+function button(d,text,fn,cls){const b=document.createElement("button");b.textContent=text;b.onclick=fn;if(cls)b.className=cls;d.append(b," ")}
+function close(){open=false;$("#dlg").className="hide"}
+function dialog(name,pages,end,cls){
+  const d=box(cls);let k=0;
+  const show=()=>{d.innerHTML=`<b>${name}</b><p>${pages[k]}</p>`;button(d,k<pages.length-1?"Weiter ▶":"Alles klar",()=>{if(++k<pages.length)show();else{close();if(end)end()}})};show();
+}
+function got(id){S.got[id]=true;save();hint()}
+function crate(){
+  if(!S.got.kiste)return dialog("Die Geschenkekiste",["Auf dem Deckel klebt eine <b>Packliste</b>:<br>ein roter Kuschelteddy, WM-Ball, Wimmelbuch, Flöte, Spieluhr, Schaukel","Du schaust hinein. In der Kiste liegen:<br>ein roter Kuschelteddy, WM-Ball, Wimmelbuch, Flöte, Schaukel","📝 Welche Geschenke stehen auf der Packliste? Welche Geschenke sind in der Kiste?","An der Kiste hängt ein <b>roter Faden</b>."],()=>got("kiste"));
+  if(!clues())return dialog("Die Geschenkekiste",["<b>Packliste:</b> ein roter Kuschelteddy, WM-Ball, Wimmelbuch, Flöte, Spieluhr, Schaukel<br><b>In der Kiste:</b> ein roter Kuschelteddy, WM-Ball, Wimmelbuch, Flöte, Schaukel<br>An der Kiste hängt ein roter Faden."]);
+  dialog("Ein Zettel!",["Ganz unten raschelt es: ein zerknitterter Zettel in Wichtelschrift.","Die Wichtel lieben Rätsel, so haben sie ihre neuen Spindnummern als <b>Rechenrätsel</b> bekommen:","„Meine Spindnummer x ist <b>gerade</b> und erfüllt <b>2x + 3 &lt; 31</b>.“","📝 Finde mithilfe von Mengen mögliche Spindnummern heraus.","Ach ja, Wichtel können sich Zahlen ganz schlecht merken, deshalb tragen sie Pullis mit ihren Spindnummern."],()=>got("zettel"));
+}
+function speak(id){
+  if(id==="ober")return dialog("Oberwichtelin Anna",["Im Moment sind zwölf Wichtel da. Die anderen sind unterwegs. Hier hast du meine <b>Mitarbeiterliste</b>. Du kannst sie oben jederzeit ein- und ausklappen.","Einige sitzen im Speisesaal, die anderen sind im Dorf verstreut. Sie hatten einen harten Tag, sei bitte achtsam, wenn du sie auf das fehlende Geschenk ansprichst."],()=>{got("ober");$("#bList").classList.remove("hide");showList(true)});
+  if(id==="koch")return dialog("Köchin",["Ach, Weihnachtsmann! Heute war echt viel los. Plätzchen müssen gebacken werden, der Stollen sollte schon längst fertig sein, aber die Butter fehlt noch …","Die Lieferung Rotkraut kommt auch zu spät, die Klöße lassen sich nicht als Würfel formen und keiner von den Wichteln kann mir helfen, weil diese mit dem Geschenkeverpacken beschäftigt sind.","Und dann hat heute Mittag an der Werkstatt ein <b>Glöckchen</b> so laut geklingelt, dass ich vor Schreck den heißen Braten aus dem Ofen hab fallen lassen."],()=>got("koch"));
+  if(id==="rudi")return dialog("Rentier Rudolf",["*kaut an einer Möhre* Am Schlitten? Klar hab ich da welche gesehen.","Flocke, Krümel, Nuss, Funkel, Stups und ähhh, da war noch einer. Ach ja, Kringel."],()=>got("rudi"));
+  dialog("Frau Holle",["Beim Kissenschütteln sieht man so einiges.","Ich habe Funkel, Zimt, Pfeffer, Flocke und Tapsi gesehen."],()=>got("holle"));
+}
+let lock=0;
+function elfTalk(name){
+  const w=W.find(x=>x[0]===name);
+  if(S.done)return dialog(name,["Fall gelöst, Chef. Frohe Weihnachten! Ach ja, eine Frage noch: Wer war eigentlich dieser Jesus?"]);
+  if(!clues()||!S.got.zettel||!S.got.ober)return dialog(name,["Ohne Beweise? Nicht mit mir, Bro. Sammel erst alle Hinweise."]);
+  const wait=Math.ceil((lock-Date.now())/1000);
+  if(wait>0)return dialog(name,[`Chill mal. Prüf erst dein Protokoll (noch ${wait} Sekunden).`]);
+  const d=box();d.innerHTML=`<b>Weihnachtsmann</b><p>${name}, warst du das?<br><small>Sprich ${name} nur an, wenn dein Protokoll das beweist.</small></p>`;
+  button(d,"Ja, konfrontieren!",()=>{close();if(name==="Pfeffer")dialog("Pfeffer",["*wird rot bis unter die Mütze* … Ja, ich war’s.","Die Spieluhr hat geklemmt. Ich wollte sie heimlich reparieren, damit Mia nicht enttäuscht ist."],ending);else{lock=Date.now()+30000;dialog(name,[`„${alibi(w)}“`])}});
+  button(d,"Noch nicht",close,"alt");
+}
+function alibi(w){
+  if(w[1]!=="rot")return "Ich? Mit meiner grünen Mütze? Lost.";
+  if(w[2]!=="ja")return "Siehst du bei mir ein Glöckchen? Eben.";
+  if(!RUD.includes(w[0])&&!HOL.includes(w[0]))return "Bro, ich war gar nicht da.";
+  return "Nicht dein Ernst, Bruda. Check mal meine Spindnummer!";
+}
+function ending(){S.done=true;S.room="speisesaal";save();hint();dialog("Weihnachtsmann",["Ho ho ho! Die Spieluhr ist wieder da, und sie spielt sogar besser als vorher.","Pfeffer, das nächste Mal sagst du Bescheid. Komm, hilf mir beim Einpacken!"],null,"bubble")}
+function intro(){
+  dialog("Weihnachtsmann",["Ho ho … oooh nein! Nordpol, 23. Dezember, kurz nach Mitternacht. Ich wollte doch nur noch einmal meine Geschenke prüfen.","Ein Geschenk fehlt! Ausgerechnet das für die kleine Mia. Sie freut sich seit dem Sommer darauf.","Morgen Abend muss der Schlitten los. Hoffentlich finde ich das Geschenk für Mia.","Hilf mir! Tipp dorthin, wohin ich gehen soll. Sprich mit allen Helfern und schreib alles in dein Protokoll 📝."],()=>{S.intro=true;save()},"bubble");
+}
+
+/* ---------- Hinweis und Liste ---------- */
+const NOTES=[
+ ["kiste","Die Geschenkekiste","<b>Packliste:</b> ein roter Kuschelteddy, WM-Ball, Wimmelbuch, Flöte, Spieluhr, Schaukel<br><b>In der Kiste:</b> ein roter Kuschelteddy, WM-Ball, Wimmelbuch, Flöte, Schaukel<br>An der Kiste hängt ein <b>roter Faden</b>."],
+ ["koch","Köchin","Heute Mittag hat an der Werkstatt ein <b>Glöckchen</b> laut geklingelt."],
+ ["rudi","Rentier Rudolf","Gesehen: Flocke, Krümel, Nuss, Funkel, Stups, Kringel"],
+ ["holle","Frau Holle","Gesehen: Funkel, Zimt, Pfeffer, Flocke, Tapsi"],
+ ["zettel","Der Zettel","„Meine Spindnummer x ist <b>gerade</b> und erfüllt <b>2x + 3 &lt; 31</b>.“"]
+];
+function notes(){ /* zeigt nur, was schon gefunden wurde */
+  const found=NOTES.filter(n=>S.got[n[0]]);
+  $("#bNotes").classList.toggle("hide",!found.length);
+  $("#notes").innerHTML="<b>Gesammelte Hinweise</b>"+found.map(n=>`<h4>${n[1]}</h4><p>${n[2]}</p>`).join("");
+}
+function hint(){
+  notes();
+  const G=S.got;
+  $("#hint").classList.add("hide");$("#hint").textContent=(S.done?"Fall gelöst! Prüfe dein Protokoll auf Vollständigkeit.":
+    !G.kiste?"Schau zuerst in der Werkstatt in die Geschenkekiste.":
+    !G.ober?"Hast du schon mit der Oberwichtelin im Büro gesprochen?":
+    !G.koch?"Hast du schon mit der Köchin gesprochen?":
+    !G.rudi?"Hast du schon mit Rudolf im Stall gesprochen?":
+    !G.holle?"Hast du schon mit Frau Holle gesprochen?":
+    !G.zettel?"Da raschelt doch etwas … Untersuche die Kiste noch einmal.":
+    "Werte dein Protokoll aus und konfrontiere den richtigen Wichtel.");
+}
+$("#list").innerHTML=`<b>Mitarbeiterliste</b><table><tr><th>Wichtel</th><th>Mütze</th><th>Glöckchen</th><th>Spind</th></tr>${W.map(w=>`<tr><td>${w[0]}</td><td>${w[1]}</td><td>${w[2]}</td><td>${w[3]}</td></tr>`).join("")}</table>`;
+function showList(v){$("#list").classList.toggle("hide",!v);if(v)$("#notes").classList.add("hide");fit()}
+$("#bNotes").onclick=()=>{const zu=$("#notes").classList.contains("hide");$("#notes").classList.toggle("hide",!zu);if(zu)$("#list").classList.add("hide");fit()};
+$("#bList").onclick=()=>showList($("#list").classList.contains("hide"));
+function fit(){const p=$("#play"),s=Math.min(p.clientWidth/VW,p.clientHeight/VH),b=$("#box");b.style.width=VW*s+"px";b.style.height=VH*s+"px"}
+new ResizeObserver(fit).observe($("#play"));
+$("#bHelp").onclick=()=>{$("#hint").classList.toggle("hide");fit()};
+$("#bNew").onclick=()=>{if(confirm("Wirklich von vorn beginnen?")){S=fresh();save();location.reload()}};
+
+if(S.got.ober)$("#bList").classList.remove("hide");
+hint();fit();
+if(!S.intro)intro();
+requestAnimationFrame(loop);
+</script></body></html>
